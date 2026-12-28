@@ -1,0 +1,296 @@
+# ResslCore AA09 · Robert Ressl · https://aa09.ressl.ch
+# Paste the entire file into a NEW dashboard's raw configuration editor.
+# Replace stiebel_wwk_i_300_plus_ throughout if the entity prefix differs.
+title: ResslCore AA09
+views:
+  - title: Hot water
+    path: hot-water
+    type: sections
+    max_columns: 2
+    badges:
+      - type: entity
+        entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+        name: Controller
+        show_name: true
+      - type: entity
+        entity: sensor.stiebel_wwk_i_300_plus_betriebsart
+        name: Mode
+        show_name: true
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Hot water
+            icon: mdi:water-boiler
+          - type: markdown
+            content: "**Controller link unavailable.** Readings may be stale. Check the Diagnostics tab."
+            visibility:
+              - condition: state
+                entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+                state_not: "on"
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_warmwasser_oben_bt21
+            name: Tank top
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_aktive_solltemperatur
+            name: Active target
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_warmwasser_integral_bt22
+            name: Integral
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_mischwasser_40_degc
+            name: Water at 40 °C
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_speicher_waermeenergie
+            name: Stored heat
+            grid_options: {columns: 6}
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_sg_ready_stufe_aa02
+            name: SG Ready
+            grid_options: {columns: 6}
+          - type: heading
+            heading: Running now
+            icon: mdi:heat-pump
+          - type: tile
+            entity: binary_sensor.stiebel_wwk_i_300_plus_verdichter
+            name: Compressor
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.stiebel_wwk_i_300_plus_e_heizstab
+            name: Heater
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.stiebel_wwk_i_300_plus_luefter
+            name: Fan
+            grid_options: {columns: 6}
+          - type: tile
+            entity: binary_sensor.stiebel_wwk_i_300_plus_heizanforderung
+            name: Heat demand
+            grid_options: {columns: 6}
+      - type: grid
+        cards:
+          - type: heading
+            heading: Last 24 hours
+            icon: mdi:chart-line
+          - type: history-graph
+            hours_to_show: 24
+            grid_options: {columns: full, rows: 5}
+            entities:
+              - entity: sensor.stiebel_wwk_i_300_plus_warmwasser_oben_bt21
+                name: Tank top
+              - entity: sensor.stiebel_wwk_i_300_plus_warmwasser_integral_bt22
+                name: Integral
+              - entity: sensor.stiebel_wwk_i_300_plus_aktive_solltemperatur
+                name: Target
+          - type: history-graph
+            hours_to_show: 24
+            grid_options: {columns: full, rows: 3}
+            entities:
+              - entity: binary_sensor.stiebel_wwk_i_300_plus_verdichter
+                name: Compressor
+              - entity: binary_sensor.stiebel_wwk_i_300_plus_e_heizstab
+                name: Heater
+              - entity: binary_sensor.stiebel_wwk_i_300_plus_luefter
+                name: Fan
+
+  - title: Settings
+    path: settings
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Heating settings
+            icon: mdi:tune
+          - type: markdown
+            content: "Changes here affect the appliance. Check setpoints on the unit and allow time for readback."
+          - type: tile
+            entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+            name: Controller link · controls require a connection
+          - type: entities
+            show_header_toggle: false
+            visibility:
+              - condition: state
+                entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+                state: "on"
+            entities:
+              - entity: number.stiebel_wwk_i_300_plus_solltemperatur_komfort_t2
+                name: Comfort target (T2)
+              - entity: select.stiebel_wwk_i_300_plus_heizart_komfort
+                name: Comfort heating
+              - entity: number.stiebel_wwk_i_300_plus_solltemperatur_eco_t1
+                name: Eco target (T1)
+              - entity: select.stiebel_wwk_i_300_plus_heizart_eco
+                name: Eco heating
+              - entity: number.stiebel_wwk_i_300_plus_solltemperatur_sofortladung
+                name: Extra hot water target
+          - type: tile
+            entity: switch.stiebel_wwk_i_300_plus_warmwasser_plus_sofortladung
+            name: Extra hot water
+            visibility:
+              - condition: state
+                entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+                state: "on"
+            tap_action:
+              action: toggle
+              confirmation:
+                text: Change the extra hot water request? This can start heating.
+            icon_tap_action: {action: none}
+      - type: grid
+        cards:
+          - type: heading
+            heading: Controller calendar
+            icon: mdi:calendar-clock
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_anlagen_uhrzeit
+            name: Appliance clock
+          - type: tile
+            entity: switch.stiebel_wwk_i_300_plus_zeitprogramm_aktiv
+            name: Weekly program
+            visibility:
+              - condition: state
+                entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+                state: "on"
+            tap_action:
+              action: toggle
+              confirmation:
+                text: Change whether the controller follows the stored weekly program?
+            icon_tap_action: {action: none}
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_wochen_zeitprogramm
+            name: Weekly schedule · tap for details
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_urlaubszeitraum
+            name: Holiday window
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_hygiene_endegrund
+            name: Last hygiene cycle end reason
+
+  - title: Heat pump
+    path: heat-pump
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Refrigerant circuit
+            icon: mdi:thermometer-lines
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: sensor.stiebel_wwk_i_300_plus_lufteintritt_bt31
+                name: Air inlet (BT31)
+              - entity: sensor.stiebel_wwk_i_300_plus_heissgas_bt40
+                name: Discharge gas (BT40)
+              - entity: sensor.stiebel_wwk_i_300_plus_sauggas_verdampferaustritt_bt45
+                name: Suction gas (BT45)
+              - entity: sensor.stiebel_wwk_i_300_plus_verdampfer_lamellen_bt58
+                name: Evaporator fins (BT58)
+              - entity: sensor.stiebel_wwk_i_300_plus_kaeltemittel_niederdruck_bp03
+                name: Low pressure (BP03)
+              - entity: sensor.stiebel_wwk_i_300_plus_kaeltemittel_taupunkt
+                name: Dew point
+              - entity: sensor.stiebel_wwk_i_300_plus_expansionsventil_ist_position
+                name: Expansion valve position
+          - type: history-graph
+            hours_to_show: 6
+            grid_options: {columns: full, rows: 5}
+            entities:
+              - entity: sensor.stiebel_wwk_i_300_plus_ist_ueberhitzung
+                name: Superheat
+              - entity: sensor.stiebel_wwk_i_300_plus_soll_ueberhitzung
+                name: Target
+      - type: grid
+        cards:
+          - type: heading
+            heading: Operating time
+            icon: mdi:timer-outline
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: sensor.stiebel_wwk_i_300_plus_verdichter_laufzeit
+                name: Compressor
+              - entity: sensor.stiebel_wwk_i_300_plus_e_heizstab_laufzeit
+                name: Electric heater
+              - entity: sensor.stiebel_wwk_i_300_plus_luefter_laufzeit
+                name: Fan
+              - entity: sensor.stiebel_wwk_i_300_plus_geraet_gesamt_betriebstage
+                name: Appliance operating days
+          - type: heading
+            heading: Fault memory
+            icon: mdi:alert-circle-outline
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_letzter_fehler
+            name: Last fault
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_fehlerspeicher_historie
+            name: Fault history
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_verdichtersperre_restzeit
+            name: Compressor lock time remaining
+
+  - title: Diagnostics
+    path: diagnostics
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Controller link
+            icon: mdi:connection
+          - type: tile
+            entity: binary_sensor.stiebel_wwk_i_300_plus_i2c_bus_online
+            name: AA02 · I²C
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_rx_frames
+                name: Received
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_tx_frames
+                name: Sent
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_crc_fehler
+                name: CRC errors
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_rx_watchdog_resets
+                name: RX watchdog resets
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_rx_overflows
+                name: RX overflows
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_tx_arb_lost
+                name: Arbitration losses
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_tx_nacks
+                name: Negative acknowledgments
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_tx_retries
+                name: Retries
+              - entity: sensor.stiebel_wwk_i_300_plus_i2c_tx_verworfen
+                name: Dropped transmissions
+      - type: grid
+        cards:
+          - type: heading
+            heading: ResslCore AA09
+            icon: mdi:chip
+          - type: tile
+            entity: sensor.stiebel_wwk_i_300_plus_wlan_signal
+            name: Wi-Fi signal
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: sensor.stiebel_wwk_i_300_plus_esp32_c6_chip_temperatur
+                name: ESP32-C6 temperature
+              - entity: sensor.stiebel_wwk_i_300_plus_esp32_c6_uptime
+                name: Uptime
+              - entity: sensor.stiebel_wwk_i_300_plus_esp32_c6_cpu_auslastung
+                name: CPU usage
+              - entity: sensor.stiebel_wwk_i_300_plus_esp32_c6_freier_heap
+                name: Free heap
+              - entity: sensor.stiebel_wwk_i_300_plus_esp32_c6_min_freier_heap
+                name: Minimum free heap
+              - entity: sensor.stiebel_wwk_i_300_plus_esp32_c6_loop_time
+                name: Loop time
+              - entity: sensor.stiebel_wwk_i_300_plus_hauptsteuerung_firmware
+                name: Controller firmware

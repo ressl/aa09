@@ -1,0 +1,147 @@
+name: Validate AA09
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ESPHome and host tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --dev
+      - name: Lint, schemas and protocol regression tests
+        run: |
+          uv run --locked ruff check .
+          cd esphome
+          ../.venv/bin/python -m unittest discover -s tests -v
+          c++ -std=c++17 -Itests/host tests/host/regression.cpp -o "$RUNNER_TEMP/wwk-regression"
+          "$RUNNER_TEMP/wwk-regression"
+      - name: Validate entities, dashboard and manufacturing package
+        run: |
+          uv run --locked python tools/entities.py
+          uv run --locked python tools/check.py
+          uv run --locked python tools/bundle.py --check
+          node --check dist/aa09.js
+      - name: Check the plugin at three viewport widths
+        if: matrix.python == '3.13'
+        run: |
+          uv run --locked playwright install --with-deps --only-shell chromium
+          uv run --locked python tools/test_card.py
+      - name: Compile the actual ESP32-C6 firmware with temporary credentials
+        if: matrix.python == '3.13'
+        run: uv run --locked python tools/test_firmware.py --compile
+      - name: Validate ESPHome code generation on Python 3.14
+        if: matrix.python == '3.14'
+        run: uv run --locked python tools/test_firmware.py
+
+  hardware:
+    name: KiCad 10 electrical, layout and parity checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run KiCad 10.0.9 on an isolated copy
+        run: |
+          docker run --rm --network none --entrypoint /bin/sh -v "$PWD/hardware:/src:ro" \
+            kicad/kicad@sha256:a76312572fee46b01e877c387935de542c5715d5c538ae7a6b3557663e92cc10 -ec '
+              cp -R /src /tmp/aa09
+              cd /tmp/aa09
+              kicad-cli sch erc --severity-error --exit-code-violations -o erc.txt *.kicad_sch || { cat erc.txt; exit 1; }
+              kicad-cli pcb drc --schematic-parity --refill-zones --severity-error --exit-code-violations -o drc.txt *.kicad_pcb || { cat drc.txt; exit 1; }
+              cat erc.txt drc.txt
+            '
+
+  libraries:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          python-version: "3.13"
+      - name: Audit the entire lockfile and report unresolved advisories
+        run: |
+          if ! uv audit --locked; then
+            echo "::warning::Dependency audit reported a finding. See the full report above and SECURITY.md."
+            # Pillow is pinned by ESPHome. Fail on any other finding or as soon as a fix is available.
+            uv audit --locked --ignore-until-fixed GHSA-rr9w-vmjp-9cg9
+          fi
+
+  secrets:
+    name: Scan Git history for secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and run Gitleaks 8.30.1 with redacted output
+        run: |
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/scan.tgz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/scan.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/scan.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+
+  hacs:
+    name: HACS plugin validation
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
+        with:
+          category: plugin
+
+  required:
+    name: Required tests
+    needs: [checks, hardware, libraries, secrets, hacs]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check every job and allow only the public catalog check to skip on private repositories
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          for name, job in json.loads(os.environ["RESULTS"]).items():
+              expected = "skipped" if name == "hacs" and os.environ["PRIVATE_REPO"] == "true" else "success"
+              if job["result"] != expected:
+                  raise SystemExit(f"{name}: {job['result']} (expected {expected})")
+          PYTHON

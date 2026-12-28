@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "wwk_local")(type "KiCad")(uri "${KIPRJMOD}/wwk_local.pretty")(options "")(descr "Local footprints for Stiebel WWK AA09 ESP32-C6 replacement"))
+)

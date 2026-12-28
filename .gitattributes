@@ -1,0 +1,12 @@
+* text=auto eol=lf
+hardware/jlcpcb/** -text
+*.kicad_sch -text
+*.kicad_pcb -text
+*.kicad_mod -text
+*.step -diff
+*.png binary
+*.pdf binary
+*.zip binary
+hardware/jlcpcb/*.csv whitespace=cr-at-eol
+*.kicad_sch -whitespace
+*.kicad_mod -whitespace

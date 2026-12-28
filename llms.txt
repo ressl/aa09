@@ -1,0 +1,21 @@
+# ResslCore AA09
+
+> Robert Ressl's ESP32-C6 board for a STIEBEL ELTRON WWK-I 300 Plus CH, with ESPHome and Home Assistant.
+
+## Start here
+
+- [Overview](https://raw.githubusercontent.com/ressl/aa09/main/README.md)
+- [Installation and recovery](https://raw.githubusercontent.com/ressl/aa09/main/docs/getting-started.md)
+- [Hardware and connectors](https://raw.githubusercontent.com/ressl/aa09/main/hardware/README.md)
+- [Home Assistant dashboard](https://raw.githubusercontent.com/ressl/aa09/main/docs/dashboard.md)
+- [Working on the project](https://raw.githubusercontent.com/ressl/aa09/main/AGENTS.md)
+- [Contributing](https://raw.githubusercontent.com/ressl/aa09/main/CONTRIBUTING.md)
+- [Security](https://raw.githubusercontent.com/ressl/aa09/main/SECURITY.md)
+## More documentation
+
+- [Changelog](https://raw.githubusercontent.com/ressl/aa09/main/CHANGELOG.md)
+- [ResslCore AA09 · Schnellstart](https://raw.githubusercontent.com/ressl/aa09/main/docs/deutsch.md)
+- [Entity reference](https://raw.githubusercontent.com/ressl/aa09/main/docs/entities.md)
+- [ESPHome firmware and controller behavior](https://raw.githubusercontent.com/ressl/aa09/main/docs/firmware.md)
+- [Fabricating Rev 1.2](https://raw.githubusercontent.com/ressl/aa09/main/docs/manufacturing.md)
+- [Troubleshooting](https://raw.githubusercontent.com/ressl/aa09/main/docs/troubleshooting.md)

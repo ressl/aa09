@@ -1,0 +1,1639 @@
+# =============================================================================
+# ResslCore AA09 (Rev 1.2) — Stiebel Eltron WWK-I 300 Plus CH (ESP32-C6-MINI-1-H4)
+# =============================================================================
+# Konfiguration fuer die Platine in diesem Repository:
+#   hardware/wwk-aa09-esp32c6.kicad_pro
+#
+# Pinbelegung auf der PCB (Rev 1.2):
+#   - GPIO6     = SDA_3V3 (ueber BSS138 + USBLC6-2SC6 an X101/X100 Pin 4 SDA_5V)
+#   - GPIO7     = SCL_3V3 (ueber BSS138 + USBLC6-2SC6 an X101/X100 Pin 1 SCL_5V)
+#   - GPIO2     = Gelbe Status-LED (D7, aktiv HIGH, 1 kOhm R12)
+#   - GPIO8     = 10 kOhm Pull-up (R13) fuer deterministisches ESP32-C6 Boot-Strapping
+#   - GPIO9     = BOOT-Taster (SW2 rechts, aktiv LOW, 10 kOhm Pull-up R10)
+#   - EN        = RESET-Taster (SW1 links, 10 kOhm R9 + 1 uF C9 RC-POR)
+#   - GPIO12/13 = Natives USB-C (USB-Serial-JTAG, kein USB-UART-Chip noetig!)
+# =============================================================================
+
+substitutions:
+  device_name: stiebel-wwk-300-c6
+  friendly_name: "Stiebel WWK-I 300 Plus"
+
+esphome:
+  min_version: 2026.12.2
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  comment: "Custom Drop-in AA09 PCB (ESP32-C6-MINI-1-H4 Wi-Fi 6) fuer WWK-I 300 Plus CH"
+
+esp32:
+  board: esp32-c6-devkitm-1
+  variant: esp32c6
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+    version: 5.5.6
+    sdkconfig_options:
+      CONFIG_FREERTOS_USE_TRACE_FACILITY: "y"
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: "y"
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [stiebel_wwk_i2c]
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+
+status_led:
+  pin:
+    number: GPIO2
+    inverted: false
+
+web_server:
+  port: 80
+  version: 3
+  local: true
+  ota: false
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+  reboot_timeout: 0s
+  ap:
+    ssid: "${device_name}-fallback"
+    password: !secret fallback_ap_password
+
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_encryption_key
+  actions:
+    - action: write_raw_register
+      variables:
+        bank_f: bool
+        reg: int
+        value: int
+      then:
+        - lambda: |-
+            if (!id(wwk_bus).is_expert_unlocked()) {
+              ESP_LOGW("stiebel_wwk_i2c", "BLOCKED write_raw_register (enable KRITISCH: Experten-Freigabe first!)");
+              return;
+            }
+            if (reg < 0 || reg > 0xFFFF || value < 0 || value > 0xFFFF) {
+              ESP_LOGE("stiebel_wwk_i2c", "write_raw_register out of range: reg=%ld value=%ld",
+                       static_cast<long>(reg), static_cast<long>(value));
+              return;
+            }
+            id(wwk_bus).write_register(
+              bank_f ? esphome::stiebel_wwk_i2c::RegBank::BANK_F : esphome::stiebel_wwk_i2c::RegBank::BANK_E,
+              static_cast<uint16_t>(reg),
+              static_cast<uint16_t>(value)
+            );
+    - action: read_raw_register
+      variables:
+        bank_f: bool
+        reg: int
+      then:
+        - lambda: |-
+            if (reg < 0 || reg > 0xFFFF) {
+              ESP_LOGE("stiebel_wwk_i2c", "read_raw_register out of range: reg=%ld", static_cast<long>(reg));
+              return;
+            }
+            id(wwk_bus).request_read_register(
+              bank_f ? esphome::stiebel_wwk_i2c::RegBank::BANK_F : esphome::stiebel_wwk_i2c::RegBank::BANK_E,
+              static_cast<uint16_t>(reg),
+              true
+            );
+    - action: set_weekly_interval
+      variables:
+        day: int
+        slot: int
+        start_hour: int
+        start_min: int
+        end_hour: int
+        end_min: int
+      then:
+        - lambda: |-
+            if (day < 0 || day > 6 || slot < 1 || slot > 3 ||
+                start_hour < 0 || start_hour > 24 || start_min < 0 || start_min > 59 ||
+                end_hour < 0 || end_hour > 24 || end_min < 0 || end_min > 59) {
+              ESP_LOGW("stiebel_wwk_i2c", "set_weekly_interval out of range");
+              return;
+            }
+            id(wwk_bus).set_weekly_interval(
+              static_cast<uint8_t>(day), static_cast<uint8_t>(slot),
+              static_cast<uint8_t>(start_hour), static_cast<uint8_t>(start_min),
+              static_cast<uint8_t>(end_hour), static_cast<uint8_t>(end_min)
+            );
+    - action: set_holiday_window
+      variables:
+        start_year: int
+        start_month: int
+        start_day: int
+        start_hour: int
+        end_year: int
+        end_month: int
+        end_day: int
+        end_hour: int
+      then:
+        - lambda: |-
+            if (start_year < 2015 || start_year > 2099 || end_year < 2015 || end_year > 2099 ||
+                start_month < 1 || start_month > 12 || end_month < 1 || end_month > 12 ||
+                start_day < 1 || start_day > 31 || end_day < 1 || end_day > 31 ||
+                start_hour < 0 || start_hour > 23 || end_hour < 0 || end_hour > 23) {
+              ESP_LOGW("stiebel_wwk_i2c", "set_holiday_window out of range");
+              return;
+            }
+            id(wwk_bus).set_holiday_window(
+              static_cast<uint16_t>(start_year), static_cast<uint8_t>(start_month),
+              static_cast<uint8_t>(start_day), static_cast<uint8_t>(start_hour),
+              static_cast<uint16_t>(end_year), static_cast<uint8_t>(end_month),
+              static_cast<uint8_t>(end_day), static_cast<uint8_t>(end_hour)
+            );
+
+ota:
+  - platform: esphome
+    encryption: {}
+
+time:
+  - platform: homeassistant
+    id: ha_time
+    timezone: Europe/Zurich
+    on_time_sync:
+      - delay: 15s
+      - lambda: |-
+          auto t = id(ha_time).now();
+          if (t.is_valid()) {
+            id(wwk_bus).sync_rtc_time(t.year, t.month, t.day_of_month, t.hour, t.minute, t.second, false);
+          }
+    on_time:
+      - seconds: 0
+        minutes: 5
+        hours: 3
+        then:
+          - lambda: |-
+              auto t = id(ha_time).now();
+              if (t.is_valid()) {
+                id(wwk_bus).sync_rtc_time(t.year, t.month, t.day_of_month, t.hour, t.minute, t.second, false);
+              }
+
+# =============================================================================
+# Stiebel WWK-I Multi-Master I2C Hub (AA09 Emulator @ 0x32, 15.625 kHz)
+# =============================================================================
+stiebel_wwk_i2c:
+  id: wwk_bus
+  sda_pin: GPIO6
+  scl_pin: GPIO7
+  own_address: 0x32
+  listen_only: false
+  ack_general_call: true
+  hw_slave_rx: true
+  log_raw_frames: false
+  poll_interval: 60s
+  fast_poll_interval: 15s
+
+# =============================================================================
+# Sensoren
+# =============================================================================
+sensor:
+  - platform: wifi_signal
+    name: "WLAN Signal"
+    update_interval: 60s
+    entity_category: diagnostic
+
+  - platform: internal_temperature
+    name: "ESP32-C6 Chip-Temperatur"
+    update_interval: 30s
+    entity_category: diagnostic
+
+  - platform: uptime
+    name: "ESP32-C6 Uptime"
+    update_interval: 60s
+    entity_category: diagnostic
+
+  # Lock-freie O(1)-Speicher- & Loop-Telemetrie (kein ESPHome debug: Heap-Walk in Critical Section!)
+  - platform: template
+    name: "ESP32-C6 Freier Heap"
+    unit_of_measurement: "kB"
+    accuracy_decimals: 1
+    state_class: measurement
+    entity_category: diagnostic
+    icon: mdi:memory
+    update_interval: 30s
+    lambda: return heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024.0f;
+
+  - platform: template
+    name: "ESP32-C6 Min. Freier Heap"
+    unit_of_measurement: "kB"
+    accuracy_decimals: 1
+    state_class: measurement
+    entity_category: diagnostic
+    icon: mdi:memory
+    update_interval: 30s
+    lambda: return heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024.0f;
+
+  - platform: template
+    name: "ESP32-C6 Loop Time"
+    unit_of_measurement: "ms"
+    accuracy_decimals: 0
+    state_class: measurement
+    entity_category: diagnostic
+    icon: mdi:timer-outline
+    update_interval: 30s
+    lambda: return static_cast<float>(id(wwk_bus).take_max_loop_time_ms());
+
+  - platform: template
+    name: "ESP32-C6 CPU-Auslastung"
+    unit_of_measurement: "%"
+    accuracy_decimals: 1
+    state_class: measurement
+    entity_category: diagnostic
+    icon: mdi:cpu-32-bit
+    update_interval: 15s
+    lambda: |-
+      static uint32_t prev_total = 0;
+      static uint32_t prev_idle = 0;
+      static bool initialized = false;
+      UBaseType_t n = uxTaskGetNumberOfTasks();
+      if (n > 24) n = 24;
+      TaskStatus_t tasks[24];
+      uint32_t total = 0;
+      UBaseType_t got = uxTaskGetSystemState(tasks, n, &total);
+      uint32_t idle = 0;
+      bool found_idle = false;
+      for (UBaseType_t i = 0; i < got; i++) {
+        if (std::strncmp(tasks[i].pcTaskName, "IDLE", 4) == 0) {
+          idle += tasks[i].ulRunTimeCounter;
+          found_idle = true;
+        }
+      }
+      if (!found_idle) return {};
+      if (!initialized) {
+        prev_total = total;
+        prev_idle = idle;
+        initialized = true;
+        return {};
+      }
+      uint32_t dt = total - prev_total;
+      uint32_t di = idle - prev_idle;
+      prev_total = total;
+      prev_idle = idle;
+      if (dt == 0) return {};
+      float denom = static_cast<float>(dt) * static_cast<float>(portNUM_PROCESSORS);
+      float busy = 100.0f * (1.0f - (static_cast<float>(di) / denom));
+      if (busy < 0.0f) busy = 0.0f;
+      if (busy > 100.0f) busy = 100.0f;
+      return busy;
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    compressor_hours:
+      name: "Verdichter Laufzeit"
+    heater_hours:
+      name: "E-Heizstab Laufzeit"
+    fan_hours:
+      name: "Luefter Laufzeit"
+    rx_frames:
+      name: "I2C RX Frames"
+    crc_errors:
+      name: "I2C CRC-Fehler"
+    tx_frames:
+      name: "I2C TX Frames"
+    tx_retries:
+      name: "I2C TX Retries"
+    rx_watchdog_resets:
+      name: "I2C RX Watchdog-Resets"
+    rx_overflows:
+      name: "I2C RX Overflows"
+    tx_arb_lost:
+      name: "I2C TX Arb-Lost"
+    tx_nacks:
+      name: "I2C TX NACKs"
+    tx_dropped:
+      name: "I2C TX Verworfen"
+    registers:
+      - name: "Warmwasser oben (BT21)"
+        register: 0x0817
+        signed: true
+        scale: 0.1
+        fast_poll: true
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        icon: mdi:water-thermometer
+
+      - name: "Warmwasser Integral (BT22)"
+        register: 0x30DF
+        signed: true
+        scale: 0.1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        icon: mdi:water-thermometer-outline
+
+      - name: "Aktive Solltemperatur"
+        register: 0x0802
+        scale: 0.1
+        fast_poll: true
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        icon: mdi:thermometer-check
+
+      - name: "Mischwasser 40 °C"
+        register: 0x0837
+        scale: 1.0
+        fast_poll: true
+        unit_of_measurement: "L"
+        device_class: volume_storage
+        state_class: measurement
+        accuracy_decimals: 0
+        icon: mdi:shower-head
+
+      - name: "Speicher-Waermeenergie"
+        register: 0x0873
+        scale: 1.0
+        unit_of_measurement: "Wh"
+        device_class: energy_storage
+        state_class: measurement
+        accuracy_decimals: 0
+        icon: mdi:battery-charging
+        filters:
+          - throttle: 15s
+
+      - name: "Ziel-Waermeenergie Komfort"
+        register: 0x086E
+        scale: 1.0
+        poll: true
+        unit_of_measurement: "Wh"
+        device_class: energy_storage
+        state_class: measurement
+        accuracy_decimals: 0
+        entity_category: diagnostic
+
+      - name: "Lufteintritt (BT31)"
+        register: 0x30EF
+        signed: true
+        scale: 0.1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        icon: mdi:air-filter
+
+      - name: "Verdampfer-Lamellen (BT58)"
+        register: 0x30E5
+        signed: true
+        scale: 0.1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        icon: mdi:snowflake-thermometer
+
+      - name: "Sauggas Verdampferaustritt (BT45)"
+        register: 0x30EE
+        signed: true
+        scale: 0.1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+
+      - name: "Heissgas (BT40)"
+        register: 0x30E0
+        signed: true
+        scale: 0.1
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+        icon: mdi:fire
+
+      - name: "Kaeltemittel-Niederdruck (BP03)"
+        register: 0x30F1
+        scale: 0.01
+        poll: true
+        unit_of_measurement: "bar"
+        device_class: pressure
+        state_class: measurement
+        accuracy_decimals: 2
+        icon: mdi:gauge
+
+      - name: "Kaeltemittel-Taupunkt"
+        register: 0x090E
+        signed: true
+        scale: 0.1
+        poll: true
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        accuracy_decimals: 1
+
+      - name: "Soll-Ueberhitzung"
+        register: 0x090C
+        signed: true
+        scale: 0.1
+        poll: true
+        unit_of_measurement: "K"
+        state_class: measurement
+        accuracy_decimals: 1
+        entity_category: diagnostic
+
+      - name: "Ist-Ueberhitzung"
+        register: 0x090D
+        signed: true
+        scale: 0.1
+        poll: true
+        unit_of_measurement: "K"
+        state_class: measurement
+        accuracy_decimals: 1
+        entity_category: diagnostic
+
+      - name: "Ueberhitzungs-Abweichung"
+        register: 0x092A
+        signed: true
+        scale: 0.1
+        poll: true
+        unit_of_measurement: "K"
+        state_class: measurement
+        accuracy_decimals: 1
+        entity_category: diagnostic
+
+      - name: "Expansionsventil Ist-Position"
+        register: 0x08E5
+        scale: 1.0
+        fast_poll: true
+        unit_of_measurement: "steps"
+        state_class: measurement
+        accuracy_decimals: 0
+        entity_category: diagnostic
+        icon: mdi:valve
+
+      - name: "Expansionsventil Soll-Oeffnung"
+        register: 0x08E6
+        scale: 0.1
+        poll: true
+        unit_of_measurement: "%"
+        state_class: measurement
+        accuracy_decimals: 1
+        entity_category: diagnostic
+
+      - name: "Verdichtersperre Restzeit"
+        register: 0x085A
+        scale: 1.0
+        fast_poll: true
+        unit_of_measurement: "min"
+        state_class: measurement
+        accuracy_decimals: 0
+        icon: mdi:timer-sand
+
+      - name: "Geraet Gesamt-Betriebstage"
+        register: 0xF102
+        scale: 1.0
+        poll: true
+        unit_of_measurement: "d"
+        state_class: total_increasing
+        accuracy_decimals: 0
+        entity_category: diagnostic
+        icon: mdi:calendar-clock
+
+      - name: "Ziel-Waermeenergie Eco"
+        register: 0x086D
+        scale: 1.0
+        poll_once: true
+        unit_of_measurement: "Wh"
+        device_class: energy_storage
+        state_class: measurement
+        accuracy_decimals: 0
+        entity_category: diagnostic
+
+      - name: "Ziel-Waermeenergie SG-Ready 3"
+        register: 0x0870
+        scale: 1.0
+        poll_once: true
+        unit_of_measurement: "Wh"
+        device_class: energy_storage
+        state_class: measurement
+        accuracy_decimals: 0
+        entity_category: diagnostic
+
+      - name: "Fehlerzaehler Heissgas"
+        register: 0x08B3
+        scale: 1.0
+        poll: true
+        state_class: total_increasing
+        accuracy_decimals: 0
+        entity_category: diagnostic
+        icon: mdi:counter
+
+      - name: "Fehlerzaehler Abtauen"
+        register: 0x0840
+        scale: 1.0
+        poll: true
+        state_class: total_increasing
+        accuracy_decimals: 0
+        entity_category: diagnostic
+        icon: mdi:snowflake-alert
+
+binary_sensor:
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    bus_online:
+      name: "I2C Bus Online"
+    registers:
+      - name: "Verdichter"
+        register: 0x30E7
+        fast_poll: true
+        device_class: running
+        icon: mdi:heat-pump
+
+      - name: "Luefter"
+        register: 0x30E8
+        fast_poll: true
+        device_class: running
+        icon: mdi:fan
+
+      - name: "E-Heizstab"
+        register: 0x082A
+        bitmask: 0x0002
+        fast_poll: true
+        device_class: heat
+        icon: mdi:heating-coil
+
+      - name: "Heizbetrieb aktiv"
+        register: 0x0827
+        fast_poll: true
+        device_class: heat
+
+      - name: "Heizanforderung"
+        register: 0x082A
+        bitmask: 0x0001
+        fast_poll: true
+        entity_category: diagnostic
+        icon: mdi:thermometer-plus
+
+      - name: "Verdichtersperre aktiv"
+        register: 0x089C
+        fast_poll: true
+        device_class: lock
+        icon: mdi:timer-lock
+
+text_sensor:
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    operation_mode:
+      name: "Betriebsart"
+    rotary_knob:
+      name: "Drehregler Bedienteil"
+    led_status:
+      name: "LED-Ring Status"
+    last_error:
+      name: "Letzter Fehler"
+    error_history:
+      name: "Fehlerspeicher Historie"
+    rtc_time:
+      name: "Anlagen-Uhrzeit"
+    firmware_version:
+      name: "Hauptsteuerung Firmware"
+    sg_ready_stage:
+      name: "SG-Ready Stufe (AA02)"
+    hygiene_reason:
+      name: "Hygiene Endegrund"
+    weekly_schedule:
+      name: "Wochen-Zeitprogramm"
+    holiday_window:
+      name: "Urlaubszeitraum"
+    panel_version:
+      name: "Bedienteil & Werk-IDs"
+
+number:
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Solltemperatur Komfort (T2)"
+    register: 0x0815
+    scale: 0.1
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:thermometer-high
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Solltemperatur Eco (T1)"
+    register: 0x0814
+    scale: 0.1
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:leaf
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Solltemperatur SG-Ready 3 (T3)"
+    register: 0x0816
+    scale: 0.1
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:solar-power
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Solltemperatur SG-Ready 4 (T4)"
+    register: 0x084E
+    scale: 0.1
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:solar-power-variant
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Solltemperatur Sofortladung"
+    register: 0x0854
+    scale: 0.1
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    icon: mdi:water-boiler
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Solltemperatur Hygiene"
+    bank: F
+    register: 0x080F
+    scale: 0.1
+    min_value: 60.0
+    max_value: 65.0
+    step: 1.0
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:bacteria-outline
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Luefter-PWM Vorgabe"
+    register: 0x089B
+    scale: 1.0
+    critical: true
+    mode: box
+    min_value: 30
+    max_value: 100
+    step: 1
+    unit_of_measurement: "%"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Ladungsziel Komfort"
+    register: 0x0846
+    scale: 1.0
+    min_value: 30
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Ladungsziel Eco"
+    register: 0x0847
+    scale: 1.0
+    min_value: 30
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Ladungsziel Warmwasser Plus"
+    register: 0x091D
+    scale: 1.0
+    min_value: 30
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Ladungsziel SG-Ready 3"
+    register: 0x0850
+    scale: 1.0
+    min_value: 30
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Ladungsziel SG-Ready 4"
+    register: 0x085B
+    scale: 1.0
+    min_value: 30
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Abtau-Starttemperatur"
+    register: 0x084A
+    signed: true
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: -30.0
+    max_value: 0.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  # --- Weitere Einstellungen (nicht kritisch, poll_once) ---
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Hygiene Start-Stunde"
+    register: 0x0664
+    scale: 1.0
+    poll: false
+    poll_once: true
+    min_value: 0
+    max_value: 23
+    step: 1
+    unit_of_measurement: "h"
+    entity_category: config
+    icon: mdi:clock-start
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Hygiene Start-Minute"
+    register: 0x0665
+    scale: 1.0
+    poll: false
+    poll_once: true
+    min_value: 0
+    max_value: 59
+    step: 1
+    unit_of_measurement: "min"
+    entity_category: config
+    icon: mdi:clock-start
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Ladungsziel Handbetrieb"
+    register: 0x0852
+    scale: 1.0
+    poll: false
+    poll_once: true
+    min_value: 30
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "E-Heizstab Zusatzzeit"
+    register: 0x0855
+    scale: 1.0
+    poll: false
+    poll_once: true
+    min_value: 1
+    max_value: 24
+    step: 1
+    unit_of_measurement: "h"
+    entity_category: config
+    icon: mdi:timer-cog-outline
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Kaltwasser Bezugstemperatur"
+    register: 0x080C
+    scale: 0.1
+    poll: false
+    poll_once: true
+    min_value: 4.0
+    max_value: 40.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Mischwasser Bezugstemperatur"
+    register: 0x080D
+    scale: 0.1
+    poll: false
+    poll_once: true
+    min_value: 30.0
+    max_value: 50.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+
+  # --- KRITISCHE Handwerker- & Kaeltekreis-Parameter (60s Experten-Freigabe noetig!) ---
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Min. WW-Solltemperatur"
+    register: 0x081C
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Max. WW-Solltemperatur"
+    register: 0x081D
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 8.0
+    max_value: 65.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Speichergroesse"
+    register: 0x0809
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 30
+    max_value: 700
+    step: 10
+    unit_of_measurement: "L"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Integral-Temperatur-Offset"
+    register: 0x08E7
+    signed: true
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: -10.0
+    max_value: 10.0
+    step: 0.5
+    unit_of_measurement: "K"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Hysterese Verdichter"
+    register: 0x0849
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1.0
+    max_value: 20.0
+    step: 0.5
+    unit_of_measurement: "K"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Hysterese E-Heizstab"
+    register: 0x0848
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1.0
+    max_value: 20.0
+    step: 0.5
+    unit_of_measurement: "K"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: E-Heizstab Integral-Hysterese"
+    register: 0x0903
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 10
+    max_value: 100
+    step: 5
+    unit_of_measurement: "%"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Verdichter-Sperrzeit"
+    register: 0x0805
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 5
+    max_value: 1440
+    step: 1
+    unit_of_measurement: "min"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Verdichter-Mindestlaufzeit"
+    register: 0x0901
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1
+    max_value: 1440
+    step: 1
+    unit_of_measurement: "min"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Heissgas-Maximaltemperatur"
+    register: 0x000B
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 50.0
+    max_value: 120.0
+    step: 1.0
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Abtau-Endtemperatur"
+    register: 0x084B
+    signed: true
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 0.0
+    max_value: 10.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Abtau-Sperrzeit"
+    register: 0x08FE
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1
+    max_value: 60
+    step: 1
+    unit_of_measurement: "min"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Abtau-Maximaldauer"
+    register: 0x0900
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 10
+    max_value: 1440
+    step: 5
+    unit_of_measurement: "min"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Abtaufreigabe Luft Min"
+    register: 0x0BB9
+    signed: true
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 0.0
+    max_value: 20.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Abtaufreigabe Luft Max"
+    register: 0x08FF
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 20.0
+    max_value: 30.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Frostschutz Startschwelle"
+    register: 0x1879
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 2.0
+    max_value: 15.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Frostschutz Stopschwelle"
+    register: 0x187A
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 15.0
+    max_value: 20.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Frostschutz Heizstab-Start"
+    register: 0x187B
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 2.0
+    max_value: 15.0
+    step: 0.5
+    unit_of_measurement: "°C"
+    device_class: temperature
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Max. HD-ND-Fehler bis Sperre"
+    register: 0x092C
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1
+    max_value: 20
+    step: 1
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: HD-ND-Fehler-Intervall"
+    bank: F
+    register: 0x094E
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1
+    max_value: 24
+    step: 1
+    unit_of_measurement: "h"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: HD-Fehler Aktivierungszeit"
+    bank: F
+    register: 0x094D
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 3
+    max_value: 600
+    step: 1
+    unit_of_measurement: "s"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: ND-Fehler Maskierzeit"
+    register: 0x09BA
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 0
+    max_value: 3600
+    step: 10
+    unit_of_measurement: "s"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Heissgas-Fehler Maskierzeit"
+    register: 0x088E
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 60
+    max_value: 3600
+    step: 10
+    unit_of_measurement: "s"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Heissgas-Fehler Hysterese"
+    register: 0x0872
+    scale: 0.1
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1.0
+    max_value: 20.0
+    step: 0.5
+    unit_of_measurement: "K"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Geraete-Initialisierungszeit"
+    bank: F
+    register: 0x094C
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 90
+    max_value: 3600
+    step: 10
+    unit_of_measurement: "s"
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: I2C-Komm-Verzoegerung"
+    register: 0x5455
+    scale: 1.0
+    poll: false
+    poll_once: true
+    critical: true
+    mode: box
+    min_value: 1
+    max_value: 100
+    step: 1
+    entity_category: config
+    icon: mdi:shield-alert
+
+switch:
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Warmwasser Plus (Sofortladung)"
+    register: 0x0910
+    icon: mdi:water-plus
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Hygieneprogramm starten"
+    register: 0x090F
+    icon: mdi:bacteria-outline
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Zeitprogramm aktiv"
+    register: 0xF0F7
+    icon: mdi:calendar-clock
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Kindersicherung Bedienteil"
+    register: 0x0004
+    entity_category: config
+    icon: mdi:lock
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Urlaubs-Hygieneprogramm"
+    register: 0x07FC
+    entity_category: config
+    icon: mdi:heating-coil
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Frostschutz-Anforderung"
+    register: 0x187C
+    poll: true
+    critical: true
+    entity_category: config
+    icon: mdi:shield-alert
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "E-Heizstab Zusatzheizung"
+    register: 0x0856
+    poll: false
+    poll_once: true
+    entity_category: config
+    icon: mdi:heating-coil
+
+  # --- Firmware-Sicherheitsschloss (entsperrt kritische Writes fuer 60 s) ---
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Experten-Freigabe (60s)"
+    expert_unlock: true
+    entity_category: config
+    icon: mdi:shield-lock-open-outline
+
+  # --- KRITISCHE Schalter & Relais-Handtests (erfordern Experten-Freigabe; AUS immer erlaubt!) ---
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Notbetrieb"
+    register: 0x092D
+    critical: true
+    entity_category: config
+    icon: mdi:alert-octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Relais-Handtest Verdichter"
+    register: 0x08EB
+    poll: true
+    critical: true
+    max_on_time: 120s
+    entity_category: config
+    icon: mdi:alert-octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Relais-Handtest E-Heizstab"
+    register: 0x08EC
+    poll: true
+    critical: true
+    max_on_time: 120s
+    entity_category: config
+    icon: mdi:alert-octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Relais-Handtest Luefter"
+    register: 0x1061
+    poll: true
+    critical: true
+    max_on_time: 120s
+    entity_category: config
+    icon: mdi:alert-octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Bench-Test Modus (NACK ignorieren)"
+    bench_test: true
+    entity_category: diagnostic
+    icon: mdi:oscilloscope
+
+select:
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Heizart Komfort"
+    register: 0x083A
+    entity_category: config
+    icon: mdi:heat-pump-outline
+    options_map:
+      1: "Effizient (nur WP)"
+      2: "Ausgewogen (WP + Heizstab)"
+      3: "Schnell (Heizstab)"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Heizart Eco"
+    register: 0x083B
+    entity_category: config
+    options_map:
+      1: "Effizient (nur WP)"
+      2: "Ausgewogen (WP + Heizstab)"
+      3: "Schnell (Heizstab)"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Heizart SG-Ready 3"
+    register: 0x083C
+    entity_category: config
+    options_map:
+      1: "Effizient (nur WP)"
+      2: "Ausgewogen (WP + Heizstab)"
+      3: "Schnell (Heizstab)"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Heizart SG-Ready 4"
+    register: 0x084F
+    entity_category: config
+    options_map:
+      1: "Effizient (nur WP)"
+      2: "Ausgewogen (WP + Heizstab)"
+      3: "Schnell (Heizstab)"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Heizart Warmwasser Plus"
+    register: 0x0912
+    entity_category: config
+    options_map:
+      1: "Effizient (nur WP)"
+      2: "Ausgewogen (WP + Heizstab)"
+      3: "Schnell (Heizstab)"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Boost Modus"
+    register: 0x07FD
+    icon: mdi:rocket-launch
+    options_map:
+      0: "Aus"
+      1: "Sofort laden"
+      2: "Schnell aufheizen"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Bedienteil LED-Helligkeit"
+    register: 0x2036
+    entity_category: config
+    icon: mdi:brightness-6
+    options_map:
+      0: "Standard (Hell)"
+      1: "Gedimmt"
+      2: "Aus"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Hygiene Wochentag"
+    register: 0x0663
+    poll: false
+    poll_once: true
+    entity_category: config
+    icon: mdi:calendar-week
+    options_map:
+      0: "Montag"
+      1: "Dienstag"
+      2: "Mittwoch"
+      3: "Donnerstag"
+      4: "Freitag"
+      5: "Samstag"
+      6: "Sonntag"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Heizart Boost-Hygiene (T5)"
+    register: 0x07A6
+    poll: false
+    poll_once: true
+    entity_category: config
+    icon: mdi:bacteria-outline
+    options_map:
+      2: "Ausgewogen (WP + Heizstab)"
+      3: "Schnell (Heizstab)"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: WLAN-Laendercode"
+    register: 0x53D0
+    poll: false
+    poll_once: true
+    critical: true
+    entity_category: config
+    icon: mdi:shield-alert
+    options_map:
+      0: "Nicht gesetzt"
+      2: "USA"
+      3: "EU"
+      4: "Japan"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Volumeneinheit"
+    register: 0x085D
+    poll: false
+    poll_once: true
+    critical: true
+    entity_category: config
+    icon: mdi:shield-alert
+    options_map:
+      0: "Liter"
+      1: "Gallonen"
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Einheitensystem"
+    register: 0xF106
+    poll: false
+    poll_once: true
+    critical: true
+    entity_category: config
+    icon: mdi:shield-alert
+    options_map:
+      0: "Metrisch (°C / bar / L)"
+      1: "Imperial (°F / psi / gal)"
+
+button:
+  - platform: restart
+    name: "ESP32-C6 Neustart"
+    entity_category: diagnostic
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Alle Register aktualisieren"
+    action: refresh_all
+    icon: mdi:refresh
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "NOT-AUS: Handtests und Notbetrieb stoppen"
+    action: emergency_stop
+    icon: mdi:octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Bench-Test I2C-Burst senden"
+    action: bench_test_burst
+    critical: true
+    entity_category: diagnostic
+    icon: mdi:waveform
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Urlaubsprogramm abbrechen"
+    action: write_register
+    register: 0x088A
+    value: 1
+    entity_category: config
+    icon: mdi:beach
+
+  # --- KRITISCHE Service-Aktionen & Werks-Resets (erfordern Experten-Freigabe!) ---
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "Verdichtersperre zuruecksetzen"
+    action: write_register
+    register: 0x0919
+    value: 1
+    critical: true
+    entity_category: config
+    icon: mdi:lock-reset
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Verdichterverriegelung zuruecksetzen"
+    action: write_register
+    register: 0x085C
+    value: 1
+    critical: true
+    entity_category: config
+    icon: mdi:alert-octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "EXV-Kalibrierfahrt starten"
+    action: write_register
+    register: 0x0BBC
+    value: 1
+    critical: true
+    entity_category: config
+    icon: mdi:valve-open
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Erstinbetriebnahme starten"
+    action: write_register
+    register: 0x091A
+    value: 1
+    critical: true
+    entity_category: config
+    icon: mdi:alert-octagon
+
+  - platform: stiebel_wwk_i2c
+    stiebel_wwk_id: wwk_bus
+    name: "KRITISCH: Verbrauchszaehler zuruecksetzen"
+    action: write_register
+    register: 0xFE1C
+    value: 1
+    critical: true
+    entity_category: config
+    icon: mdi:delete-alert-outline
+
+  - platform: template
+    name: "Anlagen-Uhrzeit synchronisieren"
+    entity_category: config
+    icon: mdi:clock-check-outline
+    on_press:
+      - lambda: |-
+          auto t = id(ha_time).now();
+          if (t.is_valid()) {
+            id(wwk_bus).sync_rtc_time(t.year, t.month, t.day_of_month, t.hour, t.minute, t.second, true);
+          } else {
+            ESP_LOGW("stiebel_wwk_i2c", "HA time not yet synced — cannot sync boiler RTC");
+          }

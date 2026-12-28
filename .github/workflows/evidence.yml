@@ -1,0 +1,44 @@
+name: Release verification
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  assets:
+    name: Verify dashboard and board assets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          node --check dist/aa09.js
+          cd hardware/jlcpcb
+          sha256sum --check SHA256SUMS
+      - name: Attach the single-file plugin, native dashboard, schematic and manufacturing files
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG" dist/aa09.js homeassistant/dashboard.yaml hardware/schematic.pdf \
+            hardware/jlcpcb/wwk-aa09-esp32c6_*
+          gh release upload "$TAG" hardware/jlcpcb/*.step
+
+  verify:
+    needs: assets
+    # Attestations on personal repositories require public visibility.
+    if: github.event_name == 'workflow_dispatch' || github.event.repository.private == false
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    uses: ressl/.github/.github/workflows/release-evidence.yml@9b3abcb83ca5d36ce42f20208f8bea1dc4857e49

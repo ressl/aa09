@@ -1,0 +1,41 @@
+name: Bug report
+description: Report a problem with the board, firmware, dashboard or documentation.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For safety or security concerns, use [the private reporting channel](https://github.com/ressl/aa09/security/policy).
+        Please remove serial numbers, network names, addresses and credentials. Never attach firmware or full configuration files.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Where did you notice the problem?
+      options:
+        - PCB or assembly
+        - ESPHome build or connection
+        - Controller link
+        - Native dashboard
+        - AA09 card or strategy
+        - Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Environment
+      description: Include appliance model, PCB revision, firmware commit, ESPHome and Home Assistant versions if known.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Expected and observed behavior
+      description: Give a short sequence of steps and any relevant changes in the diagnostics counters. Avoid recreating unsafe conditions.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Redacted log excerpt
+      render: text

@@ -5,7 +5,7 @@ description = "ESPHome build and validation tools for the ResslCore AA09"
 authors = [{ name = "Robert Ressl" }]
 requires-python = ">=3.13,<3.15"
 # ESPHome supplies the exact PyYAML version used by both the compiler and our tools.
-dependencies = ["esphome==2026.12.2"]
+dependencies = ["esphome==2026.12.3"]
 
 [dependency-groups]
 dev = ["ruff>=0.14", "playwright>=1.55"]
